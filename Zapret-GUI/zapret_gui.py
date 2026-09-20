@@ -43,9 +43,7 @@ USER_AGENT = "ZapretLauncher/1.0 (+https://github.com/{})".format(GITHUB_REPO)
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# Когда программа собрана в exe (PyInstaller), __file__ указывает на временную
-# папку распаковки (особенно в режиме --onefile) — там ничего нельзя надёжно
-# хранить между запусками. В этом случае берём папку, где реально лежит .exe.
+
 if getattr(sys, "frozen", False):
     APP_DIR = os.path.dirname(sys.executable)
 else:
@@ -83,7 +81,7 @@ def apply_window_icon(window):
         try:
             img = tk.PhotoImage(file=png_path)
             window.iconphoto(True, img)
-            window._icon_img_ref = img  # держим ссылку, иначе Tk может её "забыть"
+            window._icon_img_ref = img  
             return
         except Exception:
             pass
@@ -107,7 +105,7 @@ def hide_file_windows(path: str):
     except Exception:
         pass
 
-# Цветовая схема (тёмная, в стиле VPN-клиентов)
+
 BG = "#111319"
 PANEL = "#191c24"
 PANEL_ALT = "#1f2330"
@@ -155,18 +153,15 @@ def relaunch_as_admin():
     frozen = getattr(sys, "frozen", False)
 
     if frozen:
-        # exe уже сам является программой — параметры это только argv[1:]
+
         args = sys.argv[1:]
     else:
-        # Если скрипт запущен через консольный python.exe — переключаемся на
-        # pythonw.exe (та же папка), у него нет консоли вообще, поэтому при
-        # перезапуске с UAC не будет мелькать чёрное окно.
+
         if IS_WINDOWS and os.path.basename(exe).lower() == "python.exe":
             candidate = os.path.join(os.path.dirname(exe), "pythonw.exe")
             if os.path.isfile(candidate):
                 exe = candidate
-        # ShellExecuteW: exe — это "file", поэтому путь к самому скрипту нужно
-        # передать первым параметром, а не argv[0] (который и так этот путь).
+
         args = [os.path.abspath(__file__)] + sys.argv[1:]
 
     params = " ".join('"{}"'.format(a) for a in args)
@@ -184,7 +179,7 @@ def relaunch_as_admin():
 
 def load_config() -> dict:
     if os.path.isfile(CONFIG_PATH):
-        hide_file_windows(CONFIG_PATH)  # на случай, если файл остался с прошлой версии
+        hide_file_windows(CONFIG_PATH)  
         try:
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
                 return json.load(f)
@@ -206,8 +201,7 @@ def save_config(cfg: dict):
 # Поиск папки zapret и профилей
 # --------------------------------------------------------------------------
 
-# Имя подпапки внутри exe, куда при сборке кладутся файлы zapret через
-# PyInstaller --add-data "zapret-discord-youtube-X.X.X;zapret_data"
+
 BUNDLED_DIR_NAME = "zapret_data"
 
 
@@ -254,7 +248,7 @@ def resolve_zapret_dir(cfg: dict) -> str:
     2) папка рядом с программой, разложенная пользователем вручную;
     3) уже распакованная ранее постоянная копия (%LOCALAPPDATA%\\ZapretLauncher);
     4) первый запуск: копируем данные, вшитые внутрь exe, в постоянную папку.
-    Если ничего не найдено — возвращает пустую строку (юзер увидит кнопку
+    Если ничего не найдено - возвращает пустую строку (юзер увидит кнопку
     «Скачать zapret автоматически»)."""
     saved = cfg.get("zapret_dir")
     if looks_like_zapret_dir(saved):
@@ -319,7 +313,7 @@ def list_profiles(zapret_dir: str):
         profiles.append({"file": name, "path": full, "label": label, "hint": hint})
 
     def sort_key(p):
-        # general.bat всегда первым, дальше по алфавиту/номеру внутри скобок
+
         if p["file"] == "general.bat":
             return (0, "")
         return (1, natural_key(p["label"]))
@@ -490,9 +484,6 @@ def download_file(url: str, dest_path: str, progress_cb=None):
                     break
                 out.write(buf)
                 downloaded += len(buf)
-                # Всегда сообщаем прогресс, даже если сервер не прислал
-                # Content-Length (тогда total будет 0, и колбэк переключит
-                # индикатор в "неопределённый" режим вместо процентов).
                 if progress_cb:
                     progress_cb(downloaded, total)
 
@@ -539,7 +530,7 @@ def perform_update(zip_url: str, zapret_dir: str, progress_cb=None, stage_cb=Non
 # --------------------------------------------------------------------------
 
 class RoundButton(tk.Canvas):
-    """Круглая кнопка старт/стоп, как в VPN-клиентах."""
+    """Круглая кнопка старт/стоп"""
 
     def __init__(self, master, size=176, command=None, **kwargs):
         super().__init__(master, width=size, height=size, bg=PANEL,
@@ -576,7 +567,7 @@ class RoundButton(tk.Canvas):
         else:
             ring = BORDER
             fill = PANEL_ALT
-            glyph = "\u23FB"  # power symbol
+            glyph = "\u23FB"  
 
         self.create_oval(pad, pad, s - pad, s - pad, outline=ring, width=4, fill=fill)
         self.create_oval(pad + 22, pad + 22, s - pad - 22, s - pad - 22,
@@ -588,8 +579,8 @@ class RoundButton(tk.Canvas):
 class ServiceConsole(tk.Toplevel):
     """Встроенная консоль для service.bat.
 
-    service.bat — это интерактивное консольное меню (нужно вводить цифры
-    пунктов с клавиатуры), поэтому полностью спрятать его нельзя — но можно
+    service.bat - это интерактивное консольное меню (нужно вводить цифры
+    пунктов с клавиатуры), поэтому полностью спрятать его нельзя - но можно
     не открывать отдельное окно cmd.exe, а показать его вывод и принимать
     ввод прямо внутри окна программы, как это делают полноценные приложения."""
 
@@ -631,12 +622,6 @@ class ServiceConsole(tk.Toplevel):
 
     def _start_process(self, service_bat, zapret_dir):
         try:
-            # service.bat сам себя переоткрывает в НОВОМ отдельном окне с
-            # правами администратора через "powershell Start-Process -Verb
-            # RunAs", если не увидит первым аргументом буквально "admin" —
-            # именно так он определяет, что уже элевирован. Наше приложение
-            # и так требует прав администратора (--uac-admin), поэтому сразу
-            # передаём "admin", чтобы service.bat не открывал второе окно.
             self.proc = subprocess.Popen(
                 ["cmd.exe", "/c", service_bat, "admin"],
                 cwd=zapret_dir,
@@ -711,17 +696,12 @@ class ZapretLauncherApp(tk.Tk):
         self.connected_since = None
         self.timer_job = None
         self.poll_job = None
-        self.latest_version_info = None  # (version, zip_url, name)
+        self.latest_version_info = None  
 
         self._build_ui()
         self._refresh_profiles()
         self._sync_running_state(initial=True)
         self._schedule_poll()
-
-        # На некоторых экранах/масштабах контент оказывался чуть выше, чем
-        # заданный по умолчанию размер окна, и низ панели обрезался, пока
-        # пользователь не растягивал окно вручную. Подгоняем размер под
-        # реально нужный содержимому, с запасом.
         self.update_idletasks()
         req_w = max(900, self.winfo_reqwidth() + 24)
         req_h = max(620, self.winfo_reqheight() + 24)
@@ -729,11 +709,8 @@ class ZapretLauncherApp(tk.Tk):
         self.minsize(req_w, req_h)
 
         if not self.zapret_dir:
-            # Ни сохранённой папки, ни вшитых данных не нашлось (например,
-            # это .py-сборка без --add-data) — сразу предложим скачать.
             self.after(400, self._on_download_fresh)
         else:
-            # проверяем обновления в фоне при старте
             threading.Thread(target=self._check_updates_bg, daemon=True).start()
 
     # ---------------------------------------------------------- UI построение
@@ -751,7 +728,7 @@ class ZapretLauncherApp(tk.Tk):
         style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", "#ffffff")])
         style.layout("Treeview", [('Treeview.treearea', {'sticky': 'nswe'})])
 
-        # ----- update banner (скрыт по умолчанию) -----
+        # ----- update banner -----
         self.update_banner = tk.Frame(self, bg=YELLOW)
         self.update_banner_label = tk.Label(self.update_banner, text="", bg=YELLOW,
                                              fg="#1a1a1a", font=("Segoe UI", 10, "bold"))
@@ -762,7 +739,7 @@ class ZapretLauncherApp(tk.Tk):
                                             activeforeground=YELLOW, font=("Segoe UI", 9, "bold"),
                                             padx=12, pady=4, cursor="hand2")
         self.update_banner_btn.pack(side="right", padx=14, pady=6)
-        # не .pack() — покажем при наличии обновления
+
 
         # ----- main body -----
         body = tk.Frame(self, bg=BG)
@@ -828,7 +805,7 @@ class ZapretLauncherApp(tk.Tk):
                                             font=("Segoe UI", 11, "bold"))
         self.profile_name_label.pack(anchor="w", padx=12, pady=(0, 10))
 
-        # заполнитель, чтобы низ панели прижался к низу
+
         right.rowconfigure(5, weight=1)
 
         footer = tk.Frame(right, bg=PANEL)
@@ -916,7 +893,6 @@ class ZapretLauncherApp(tk.Tk):
             else:
                 self.selected_profile = None
         elif self.profiles:
-            # по умолчанию выбираем первый (general.bat)
             self.selected_profile = self.profiles[0]
             try:
                 self.tree.selection_set(self.profiles[0]["path"])
@@ -1188,8 +1164,6 @@ class ZapretLauncherApp(tk.Tk):
                 pbar.configure(value=frac * 100)
                 pct_label.configure(text=f"{int(frac * 100)}%  ({_human(downloaded)} / {_human(total)})")
             else:
-                # Сервер не прислал размер файла — точный процент посчитать
-                # нельзя, показываем "бегущую" полосу и объём скачанного.
                 if state["mode"] != "indeterminate":
                     pbar.configure(mode="indeterminate")
                     pbar.start(12)
@@ -1228,7 +1202,6 @@ class ZapretLauncherApp(tk.Tk):
                 if on_after_hide_banner:
                     self.update_banner.pack_forget()
                 messagebox.showinfo(APP_TITLE, done_message)
-                # после первой установки сразу проверим, нет ли уже более новой версии
                 threading.Thread(target=self._check_updates_bg, daemon=True).start()
 
             self.after(0, finish)
@@ -1245,7 +1218,7 @@ class ZapretLauncherApp(tk.Tk):
 
 def release_own_working_directory():
     """Windows держит папку, из которой запущен .exe, заблокированной для
-    удаления/перемещения на всё время работы процесса — это не связано с
+    удаления/перемещения на всё время работы процесса - это не связано с
     zapret/winws.exe, это поведение самого запущенного лаунчера. Уходим
     рабочей директорией в системную temp-папку, чтобы папку с программой
     можно было свободно удалить/переместить, пока сам лаунчер работает."""
@@ -1260,7 +1233,6 @@ def release_own_working_directory():
 def main():
     release_own_working_directory()
     if IS_WINDOWS and not is_admin():
-        # Не блокируем запуск — просто покажем кнопку "перезапустить как admin" в статус-баре.
         pass
     app = ZapretLauncherApp()
     app.mainloop()
