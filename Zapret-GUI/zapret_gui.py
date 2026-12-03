@@ -7,7 +7,7 @@ Zapret Launcher
 
 Что делает:
   - показывает список доступных стратегий (general*.bat) как профили;
-  - одной кнопкой запускает/останавливает winws.exe с выбранным профилем;
+  - одной кнопкой запускает/останавливает winws2.exe (zapret 2.x) / winws.exe (1.x) с выбранным профилем;
   - проверяет GitHub Releases и одной кнопкой ставит обновление, сохраняя
     ваши пользовательские списки (list-general-user.txt и т.п.).
 """
@@ -43,7 +43,9 @@ USER_AGENT = "ZapretLauncher/1.0 (+https://github.com/{})".format(GITHUB_REPO)
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-
+# Когда программа собрана в exe (PyInstaller), __file__ указывает на временную
+# папку распаковки (особенно в режиме --onefile) — там ничего нельзя надёжно
+# хранить между запусками. В этом случае берём папку, где реально лежит .exe.
 if getattr(sys, "frozen", False):
     APP_DIR = os.path.dirname(sys.executable)
 else:
@@ -51,7 +53,12 @@ else:
 
 CONFIG_PATH = os.path.join(APP_DIR, "launcher_config.json")
 
-PROCESS_NAME = "winws.exe"
+# В zapret-discord-youtube 2.0 ядро заменено на zapret2: процесс называется
+# winws2.exe (раньше было winws.exe). Следим за обоими, чтобы лаунчер работал
+# и со старыми, и с новыми сборками.
+PROCESS_NAMES = ("winws2.exe", "winws.exe")
+PROCESS_NAME = PROCESS_NAMES[0]  # для обратной совместимости
+SERVICE_NAME = "zapret"
 
 
 def find_icon_path(filename="icon.ico") -> str:
@@ -81,7 +88,7 @@ def apply_window_icon(window):
         try:
             img = tk.PhotoImage(file=png_path)
             window.iconphoto(True, img)
-            window._icon_img_ref = img  
+            window._icon_img_ref = img  # держим ссылку, иначе Tk может её "забыть"
             return
         except Exception:
             pass
@@ -105,7 +112,7 @@ def hide_file_windows(path: str):
     except Exception:
         pass
 
-
+# Цветовая схема (тёмная, в стиле VPN-клиентов)
 BG = "#111319"
 PANEL = "#191c24"
 PANEL_ALT = "#1f2330"
@@ -120,12 +127,10 @@ YELLOW = "#f2c94c"
 
 KNOWN_TAGS = {
     "general.bat": ("Стандартный", "Рекомендуется для старта"),
-    "general (ALT).bat": ("ALT", "Альтернативная стратегия 1"),
-    "general (FAKE TLS AUTO).bat": ("FAKE TLS AUTO", "Автоподбор fake TLS"),
-    "general (FAKE TLS AUTO ALT).bat": ("FAKE TLS AUTO ALT", "Автоподбор fake TLS, вариант 2"),
-    "general (SIMPLE FAKE).bat": ("SIMPLE FAKE", "Упрощённый fake-режим"),
-    "general (SIMPLE FAKE ALT).bat": ("SIMPLE FAKE ALT", "Упрощённый fake-режим, вариант 2"),
+    "general (ALT).bat": ("ALT", "Альтернативная стратегия"),
     "general (EXP).bat": ("EXP", "Экспериментальная стратегия"),
+    "general (FAKE TLS AUTO).bat": ("FAKE TLS AUTO", "Автоподбор fake TLS"),
+    "general (SIMPLE FAKE).bat": ("SIMPLE FAKE", "Упрощённый fake-режим"),
 }
 
 
@@ -153,15 +158,18 @@ def relaunch_as_admin():
     frozen = getattr(sys, "frozen", False)
 
     if frozen:
-
+        # exe уже сам является программой — параметры это только argv[1:]
         args = sys.argv[1:]
     else:
-
+        # Если скрипт запущен через консольный python.exe — переключаемся на
+        # pythonw.exe (та же папка), у него нет консоли вообще, поэтому при
+        # перезапуске с UAC не будет мелькать чёрное окно.
         if IS_WINDOWS and os.path.basename(exe).lower() == "python.exe":
             candidate = os.path.join(os.path.dirname(exe), "pythonw.exe")
             if os.path.isfile(candidate):
                 exe = candidate
-
+        # ShellExecuteW: exe — это "file", поэтому путь к самому скрипту нужно
+        # передать первым параметром, а не argv[0] (который и так этот путь).
         args = [os.path.abspath(__file__)] + sys.argv[1:]
 
     params = " ".join('"{}"'.format(a) for a in args)
@@ -179,7 +187,7 @@ def relaunch_as_admin():
 
 def load_config() -> dict:
     if os.path.isfile(CONFIG_PATH):
-        hide_file_windows(CONFIG_PATH)  
+        hide_file_windows(CONFIG_PATH)  # на случай, если файл остался с прошлой версии
         try:
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
                 return json.load(f)
@@ -201,7 +209,8 @@ def save_config(cfg: dict):
 # Поиск папки zapret и профилей
 # --------------------------------------------------------------------------
 
-
+# Имя подпапки внутри exe, куда при сборке кладутся файлы zapret через
+# PyInstaller --add-data "zapret-discord-youtube-X.X.X;zapret_data"
 BUNDLED_DIR_NAME = "zapret_data"
 
 
@@ -248,7 +257,7 @@ def resolve_zapret_dir(cfg: dict) -> str:
     2) папка рядом с программой, разложенная пользователем вручную;
     3) уже распакованная ранее постоянная копия (%LOCALAPPDATA%\\ZapretLauncher);
     4) первый запуск: копируем данные, вшитые внутрь exe, в постоянную папку.
-    Если ничего не найдено - возвращает пустую строку (юзер увидит кнопку
+    Если ничего не найдено — возвращает пустую строку (юзер увидит кнопку
     «Скачать zapret автоматически»)."""
     saved = cfg.get("zapret_dir")
     if looks_like_zapret_dir(saved):
@@ -284,11 +293,36 @@ def read_local_version(zapret_dir: str) -> str:
             return m.group(1)
     except Exception:
         pass
+    # запасной вариант: файл версии из папки .service (есть в репозитории)
+    try:
+        vf = os.path.join(zapret_dir, ".service", "version.txt")
+        if os.path.isfile(vf):
+            with open(vf, "r", encoding="utf-8", errors="ignore") as f:
+                v = f.read().strip().lstrip("vV")
+            if re.fullmatch(r"[\w.\-]+", v or ""):
+                return v
+    except Exception:
+        pass
     return "?"
 
 
 def natural_key(s: str):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+def _guess_hint(label: str) -> str:
+    """Человекочитаемая подсказка для стратегий, которых нет в KNOWN_TAGS
+    (в 2.0 их стало больше: ALT2, FAKE TLS AUTO ALT3, SIMPLE FAKE ALT2 и т.д.)."""
+    up = label.upper()
+    if up.startswith("FAKE TLS AUTO"):
+        return "Автоподбор fake TLS, вариант"
+    if up.startswith("SIMPLE FAKE"):
+        return "Упрощённый fake-режим, вариант"
+    if up.startswith("ALT"):
+        return "Альтернативная стратегия"
+    if up.startswith("EXP"):
+        return "Экспериментальная стратегия"
+    return "Стратегия"
 
 
 def list_profiles(zapret_dir: str):
@@ -309,11 +343,11 @@ def list_profiles(zapret_dir: str):
         else:
             m = re.search(r"\((.*?)\)", name)
             label = m.group(1) if m else "Стандартный"
-            hint = "Пользовательская стратегия"
+            hint = _guess_hint(label)
         profiles.append({"file": name, "path": full, "label": label, "hint": hint})
 
     def sort_key(p):
-
+        # general.bat всегда первым, дальше по алфавиту/номеру внутри скобок
         if p["file"] == "general.bat":
             return (0, "")
         return (1, natural_key(p["label"]))
@@ -328,7 +362,7 @@ def list_profiles(zapret_dir: str):
 
 def start_profile(bat_path: str) -> bool:
     if not IS_WINDOWS:
-        raise RuntimeError("Запуск winws.exe возможен только в Windows.")
+        raise RuntimeError("Запуск winws2.exe возможен только в Windows.")
     try:
         subprocess.Popen(
             ["cmd.exe", "/c", bat_path],
@@ -391,16 +425,18 @@ def hide_console_windows_for_pid(pid: int):
         pass
 
 
-def hide_process_console_windows(proc_name: str, attempts: int = 12, delay: float = 0.3):
+def hide_process_console_windows(proc_names=PROCESS_NAMES, attempts: int = 12, delay: float = 0.3):
     """В отдельном потоке несколько раз пытается найти и скрыть окно
-    консоли процесса proc_name — окно может появиться не сразу после
-    запуска, поэтому проверяем с небольшими паузами в течение пары секунд."""
+    консоли процесса (winws2.exe / winws.exe) — окно может появиться не сразу
+    после запуска, поэтому проверяем с небольшими паузами."""
+    if isinstance(proc_names, str):
+        proc_names = (proc_names,)
+
     def worker():
-        seen = set()
         for _ in range(attempts):
-            for pid in _get_pids_by_name(proc_name):
-                hide_console_windows_for_pid(pid)
-                seen.add(pid)
+            for name in proc_names:
+                for pid in _get_pids_by_name(name):
+                    hide_console_windows_for_pid(pid)
             time.sleep(delay)
     threading.Thread(target=worker, daemon=True).start()
 
@@ -409,11 +445,12 @@ def stop_all() -> bool:
     if not IS_WINDOWS:
         return True
     try:
-        subprocess.run(
-            ["taskkill", "/F", "/IM", PROCESS_NAME],
-            creationflags=CREATE_NO_WINDOW,
-            capture_output=True,
-        )
+        for name in PROCESS_NAMES:
+            subprocess.run(
+                ["taskkill", "/F", "/IM", name],
+                creationflags=CREATE_NO_WINDOW,
+                capture_output=True,
+            )
         return True
     except Exception:
         return False
@@ -431,18 +468,37 @@ def resolve_service_bat(zapret_dir: str) -> str:
 
 
 def is_running() -> bool:
+    """Запущен ли обход (winws2.exe из zapret 2.x или winws.exe из 1.x)."""
+    if not IS_WINDOWS:
+        return False
+    return any(_get_pids_by_name(name) for name in PROCESS_NAMES)
+
+
+def is_service_running() -> bool:
+    """Установлена ли и запущена ли служба «zapret» (через service.bat ->
+    Install Service). Если да, standalone-профили из general*.bat не
+    запускаются — service.bat пишет, что служба уже работает."""
     if not IS_WINDOWS:
         return False
     try:
         out = subprocess.run(
-            ["tasklist", "/FI", f"IMAGENAME eq {PROCESS_NAME}", "/FO", "CSV", "/NH"],
-            creationflags=CREATE_NO_WINDOW,
-            capture_output=True,
-            text=True,
+            ["sc", "query", SERVICE_NAME],
+            creationflags=CREATE_NO_WINDOW, capture_output=True, text=True,
         )
-        return PROCESS_NAME.lower() in out.stdout.lower()
+        return "RUNNING" in out.stdout.upper()
     except Exception:
         return False
+
+
+def wait_for_process(timeout: float = 10.0, interval: float = 0.4) -> bool:
+    """Ждёт появления winws2.exe/winws.exe. zapret2 стартует дольше (грузит
+    lua-скрипты), поэтому фиксированной паузы в 1.2 с уже недостаточно."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if is_running():
+            return True
+        time.sleep(interval)
+    return is_running()
 
 
 # --------------------------------------------------------------------------
@@ -484,6 +540,9 @@ def download_file(url: str, dest_path: str, progress_cb=None):
                     break
                 out.write(buf)
                 downloaded += len(buf)
+                # Всегда сообщаем прогресс, даже если сервер не прислал
+                # Content-Length (тогда total будет 0, и колбэк переключит
+                # индикатор в "неопределённый" режим вместо процентов).
                 if progress_cb:
                     progress_cb(downloaded, total)
 
@@ -508,6 +567,36 @@ def find_release_root(extracted_dir: str) -> str:
     return extracted_dir
 
 
+def archive_obsolete_strategies(release_root: str, zapret_dir: str):
+    """merge_copy_tree ничего не удаляет, поэтому после перехода 1.x -> 2.0
+    в папке оставались старые general*.bat (ALT4, ALT11, ALT13 и т.д.), которых
+    в новом релизе уже нет и которые рассчитаны на старый winws.exe. Они
+    засоряли список профилей и не работали. Переносим такие файлы в подпапку
+    _old_strategies (а не удаляем — вдруг это ваши собственные стратегии)."""
+    try:
+        new_names = {n for n in os.listdir(release_root)
+                     if n.lower().startswith("general") and n.lower().endswith(".bat")}
+        if not new_names or not os.path.isdir(zapret_dir):
+            return
+        backup = os.path.join(zapret_dir, "_old_strategies")
+        for name in os.listdir(zapret_dir):
+            low = name.lower()
+            if not (low.startswith("general") and low.endswith(".bat")):
+                continue
+            if name in new_names:
+                continue
+            src = os.path.join(zapret_dir, name)
+            if not os.path.isfile(src):
+                continue
+            os.makedirs(backup, exist_ok=True)
+            dst = os.path.join(backup, name)
+            if os.path.exists(dst):
+                os.remove(dst)
+            shutil.move(src, dst)
+    except Exception:
+        pass
+
+
 def perform_update(zip_url: str, zapret_dir: str, progress_cb=None, stage_cb=None):
     with tempfile.TemporaryDirectory() as tmp:
         zip_path = os.path.join(tmp, "update.zip")
@@ -522,6 +611,7 @@ def perform_update(zip_url: str, zapret_dir: str, progress_cb=None, stage_cb=Non
         os.makedirs(zapret_dir, exist_ok=True)
         if stage_cb:
             stage_cb("install")
+        archive_obsolete_strategies(release_root, zapret_dir)
         merge_copy_tree(release_root, zapret_dir)
 
 
@@ -530,7 +620,7 @@ def perform_update(zip_url: str, zapret_dir: str, progress_cb=None, stage_cb=Non
 # --------------------------------------------------------------------------
 
 class RoundButton(tk.Canvas):
-    """Круглая кнопка старт/стоп"""
+    """Круглая кнопка старт/стоп, как в VPN-клиентах."""
 
     def __init__(self, master, size=176, command=None, **kwargs):
         super().__init__(master, width=size, height=size, bg=PANEL,
@@ -567,7 +657,7 @@ class RoundButton(tk.Canvas):
         else:
             ring = BORDER
             fill = PANEL_ALT
-            glyph = "\u23FB"  
+            glyph = "\u23FB"  # power symbol
 
         self.create_oval(pad, pad, s - pad, s - pad, outline=ring, width=4, fill=fill)
         self.create_oval(pad + 22, pad + 22, s - pad - 22, s - pad - 22,
@@ -579,8 +669,8 @@ class RoundButton(tk.Canvas):
 class ServiceConsole(tk.Toplevel):
     """Встроенная консоль для service.bat.
 
-    service.bat - это интерактивное консольное меню (нужно вводить цифры
-    пунктов с клавиатуры), поэтому полностью спрятать его нельзя - но можно
+    service.bat — это интерактивное консольное меню (нужно вводить цифры
+    пунктов с клавиатуры), поэтому полностью спрятать его нельзя — но можно
     не открывать отдельное окно cmd.exe, а показать его вывод и принимать
     ввод прямо внутри окна программы, как это делают полноценные приложения."""
 
@@ -622,6 +712,12 @@ class ServiceConsole(tk.Toplevel):
 
     def _start_process(self, service_bat, zapret_dir):
         try:
+            # service.bat сам себя переоткрывает в НОВОМ отдельном окне с
+            # правами администратора через "powershell Start-Process -Verb
+            # RunAs", если не увидит первым аргументом буквально "admin" —
+            # именно так он определяет, что уже элевирован. Наше приложение
+            # и так требует прав администратора (--uac-admin), поэтому сразу
+            # передаём "admin", чтобы service.bat не открывал второе окно.
             self.proc = subprocess.Popen(
                 ["cmd.exe", "/c", service_bat, "admin"],
                 cwd=zapret_dir,
@@ -696,12 +792,17 @@ class ZapretLauncherApp(tk.Tk):
         self.connected_since = None
         self.timer_job = None
         self.poll_job = None
-        self.latest_version_info = None  
+        self.latest_version_info = None  # (version, zip_url, name)
 
         self._build_ui()
         self._refresh_profiles()
         self._sync_running_state(initial=True)
         self._schedule_poll()
+
+        # На некоторых экранах/масштабах контент оказывался чуть выше, чем
+        # заданный по умолчанию размер окна, и низ панели обрезался, пока
+        # пользователь не растягивал окно вручную. Подгоняем размер под
+        # реально нужный содержимому, с запасом.
         self.update_idletasks()
         req_w = max(900, self.winfo_reqwidth() + 24)
         req_h = max(620, self.winfo_reqheight() + 24)
@@ -709,8 +810,11 @@ class ZapretLauncherApp(tk.Tk):
         self.minsize(req_w, req_h)
 
         if not self.zapret_dir:
+            # Ни сохранённой папки, ни вшитых данных не нашлось (например,
+            # это .py-сборка без --add-data) — сразу предложим скачать.
             self.after(400, self._on_download_fresh)
         else:
+            # проверяем обновления в фоне при старте
             threading.Thread(target=self._check_updates_bg, daemon=True).start()
 
     # ---------------------------------------------------------- UI построение
@@ -728,7 +832,7 @@ class ZapretLauncherApp(tk.Tk):
         style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", "#ffffff")])
         style.layout("Treeview", [('Treeview.treearea', {'sticky': 'nswe'})])
 
-        # ----- update banner -----
+        # ----- update banner (скрыт по умолчанию) -----
         self.update_banner = tk.Frame(self, bg=YELLOW)
         self.update_banner_label = tk.Label(self.update_banner, text="", bg=YELLOW,
                                              fg="#1a1a1a", font=("Segoe UI", 10, "bold"))
@@ -739,7 +843,7 @@ class ZapretLauncherApp(tk.Tk):
                                             activeforeground=YELLOW, font=("Segoe UI", 9, "bold"),
                                             padx=12, pady=4, cursor="hand2")
         self.update_banner_btn.pack(side="right", padx=14, pady=6)
-
+        # не .pack() — покажем при наличии обновления
 
         # ----- main body -----
         body = tk.Frame(self, bg=BG)
@@ -805,7 +909,7 @@ class ZapretLauncherApp(tk.Tk):
                                             font=("Segoe UI", 11, "bold"))
         self.profile_name_label.pack(anchor="w", padx=12, pady=(0, 10))
 
-
+        # заполнитель, чтобы низ панели прижался к низу
         right.rowconfigure(5, weight=1)
 
         footer = tk.Frame(right, bg=PANEL)
@@ -893,6 +997,7 @@ class ZapretLauncherApp(tk.Tk):
             else:
                 self.selected_profile = None
         elif self.profiles:
+            # по умолчанию выбираем первый (general.bat)
             self.selected_profile = self.profiles[0]
             try:
                 self.tree.selection_set(self.profiles[0]["path"])
@@ -946,11 +1051,11 @@ class ZapretLauncherApp(tk.Tk):
             messagebox.showwarning(APP_TITLE, "Сначала выберите профиль.")
             return
         if not IS_WINDOWS:
-            messagebox.showerror(APP_TITLE, "Запуск winws.exe поддерживается только в Windows.")
+            messagebox.showerror(APP_TITLE, "Запуск winws2.exe поддерживается только в Windows.")
             return
         if not is_admin():
             if messagebox.askyesno(APP_TITLE,
-                    "Для работы winws.exe обычно нужны права администратора.\n"
+                    "Для работы winws2.exe обычно нужны права администратора.\n"
                     "Перезапустить программу от имени администратора?"):
                 relaunch_as_admin()
                 return
@@ -961,12 +1066,25 @@ class ZapretLauncherApp(tk.Tk):
         def worker():
             try:
                 start_profile(self.selected_profile["path"])
-                time.sleep(1.2)
+                started = wait_for_process()
             except Exception as e:
                 self.after(0, lambda: self._on_start_error(str(e)))
                 return
-            hide_process_console_windows(PROCESS_NAME)
-            self.after(0, self._sync_running_state)
+            if started:
+                hide_process_console_windows()
+                self.after(0, self._sync_running_state)
+            else:
+                if is_service_running():
+                    msg = ("Запущена служба «zapret» (установлена через service.bat), "
+                           "поэтому профиль вручную не стартует.\n\n"
+                           "Откройте «Меню service.bat» и выберите Remove Services, "
+                           "либо пользуйтесь службой.")
+                else:
+                    msg = ("winws2.exe не запустился.\n\nЧастые причины: антивирус удалил "
+                           "WinDivert/winws2.exe, нет прав администратора, или папка zapret "
+                           "лежит в пути с кириллицей. Проверьте «Run Diagnostics» в "
+                           "меню service.bat.")
+                self.after(0, lambda: self._on_start_error(msg))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1164,6 +1282,8 @@ class ZapretLauncherApp(tk.Tk):
                 pbar.configure(value=frac * 100)
                 pct_label.configure(text=f"{int(frac * 100)}%  ({_human(downloaded)} / {_human(total)})")
             else:
+                # Сервер не прислал размер файла — точный процент посчитать
+                # нельзя, показываем "бегущую" полосу и объём скачанного.
                 if state["mode"] != "indeterminate":
                     pbar.configure(mode="indeterminate")
                     pbar.start(12)
@@ -1202,6 +1322,7 @@ class ZapretLauncherApp(tk.Tk):
                 if on_after_hide_banner:
                     self.update_banner.pack_forget()
                 messagebox.showinfo(APP_TITLE, done_message)
+                # после первой установки сразу проверим, нет ли уже более новой версии
                 threading.Thread(target=self._check_updates_bg, daemon=True).start()
 
             self.after(0, finish)
@@ -1218,7 +1339,7 @@ class ZapretLauncherApp(tk.Tk):
 
 def release_own_working_directory():
     """Windows держит папку, из которой запущен .exe, заблокированной для
-    удаления/перемещения на всё время работы процесса - это не связано с
+    удаления/перемещения на всё время работы процесса — это не связано с
     zapret/winws.exe, это поведение самого запущенного лаунчера. Уходим
     рабочей директорией в системную temp-папку, чтобы папку с программой
     можно было свободно удалить/переместить, пока сам лаунчер работает."""
@@ -1233,6 +1354,7 @@ def release_own_working_directory():
 def main():
     release_own_working_directory()
     if IS_WINDOWS and not is_admin():
+        # Не блокируем запуск — просто покажем кнопку "перезапустить как admin" в статус-баре.
         pass
     app = ZapretLauncherApp()
     app.mainloop()
